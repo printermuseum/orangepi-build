@@ -56,6 +56,7 @@ external/cache/sources/rk35xx_packages_next
 external/cache/sources/rk3576_packages
 external/cache/sources/rk-rootfs-build*
 external/cache/sources/sun60iw2_packages
+external/cache/sources/sun60iw2_packages_next
 external/cache/sources/orangepi-firmware*
 external/cache/sources/rk3399_gst_xserver_libs
 external/cache/sources/arm-trusted-firmware-2.2-hi3403

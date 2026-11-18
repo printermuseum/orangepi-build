@@ -1,0 +1,11 @@
+verbosity=4
+console=both
+serialdev=ttyS0
+earlycon=off
+bootdebug=off
+bootlogo=false
+
+# To enable optional hardware, uncomment and edit the next line.
+# CAM1: cam1, CAM2: cam2, MIPI display and touch: lcd
+#overlays=cam1 cam2 lcd
+extraargs=cma=256M

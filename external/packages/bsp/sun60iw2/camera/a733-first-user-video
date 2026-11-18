@@ -1,0 +1,10 @@
+#!/bin/sh
+set -eu
+
+# The first regular account on the image gets UID 1000. AccountsService
+# allows usermod to update /etc while keeping unrelated state read-only.
+if [ "${2:-}" = 1000 ]; then
+	/usr/sbin/usermod -aG video -- "$1" ||
+		/usr/bin/logger -t a733-first-user-video -- "Could not add $1 to video" ||
+		:
+fi

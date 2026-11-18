@@ -1,0 +1,78 @@
+#!/bin/bash
+set -eu
+
+gadget=/sys/kernel/config/usb_gadget/orangepi-adb
+ffs=/dev/usb-ffs/adb
+state=/run/orangepi-adbd
+
+case $1 in
+	prepare)
+		for ((i = 0; i < 50; i++)); do
+			for udc in /sys/class/udc/musb-hdrc.* /sys/class/udc/6a00000.usb; do
+				[[ -d $udc ]] && break 2
+			done
+			sleep 0.1
+		done
+		if [[ ! -d $udc ]]; then
+			echo 'A733 USB device controller is unavailable.' >&2
+			exit 1
+		fi
+		if [[ -e $gadget ]] || mountpoint -q "$ffs"; then
+			echo 'The ADB gadget or FunctionFS mount is already in use.' >&2
+			exit 1
+		fi
+		mkdir "$gadget"
+		printf '%s\n' "${udc##*/}" > "$state/udc"
+		printf '0x18d1\n' > "$gadget/idVendor"
+		printf '0x0002\n' > "$gadget/idProduct"
+		mkdir "$gadget/strings/0x409" "$gadget/configs/c.1" "$gadget/functions/ffs.adb"
+		printf 'Orange Pi\n' > "$gadget/strings/0x409/manufacturer"
+		printf 'USB ADB\n' > "$gadget/strings/0x409/product"
+		if [[ -s /sys/firmware/devicetree/base/serial-number ]]; then
+			tr -d '\0' < /sys/firmware/devicetree/base/serial-number > "$gadget/strings/0x409/serialnumber"
+		fi
+		mkdir -p "$ffs"
+		mount -t functionfs -o uid=2000,gid=2000 adb "$ffs"
+		;;
+	run)
+		udc=$(<"$state/udc")
+		function=$gadget/functions/ffs.adb
+		ln -s "$function" "$gadget/configs/c.1/ffs.adb"
+		/usr/bin/adbd &
+		pid=$!
+		bound=false
+		# On unplug adbd closes and reopens FunctionFS. Closing the last
+		# endpoint unbinds configfs, even though the daemon stays alive.
+		while kill -0 "$pid" 2>/dev/null; do
+			if [[ -z $(<"$gadget/UDC") && $(<"$function/ready") == 1 && -e $ffs/ep2 ]]; then
+				printf '%s\n' "$udc" > "$gadget/UDC"
+				if [[ $bound == false ]]; then
+					systemd-notify --ready
+					bound=true
+				else
+					echo "Rebound ADB to $udc after FunctionFS reopened."
+				fi
+			fi
+			sleep 0.2
+		done
+		wait "$pid"
+		exit 1
+		;;
+	cleanup)
+		[[ -f $state/udc ]] || exit 0
+		if [[ -n $(<"$gadget/UDC") ]]; then
+			printf '\n' > "$gadget/UDC"
+		fi
+		rm -f "$gadget/configs/c.1/ffs.adb"
+		if mountpoint -q "$ffs"; then
+			umount "$ffs"
+		fi
+		for dir in configs/c.1 functions/ffs.adb strings/0x409; do
+			if [[ -d $gadget/$dir ]]; then
+				rmdir "$gadget/$dir"
+			fi
+		done
+		rmdir "$gadget"
+		;;
+	*) exit 2 ;;
+esac

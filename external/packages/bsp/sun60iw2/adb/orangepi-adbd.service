@@ -1,0 +1,15 @@
+[Unit]
+Description=Orange Pi A733 USB Android Debug Bridge
+Requires=sys-kernel-config.mount
+After=sys-kernel-config.mount
+
+[Service]
+Type=notify
+NotifyAccess=all
+TimeoutStartSec=10s
+Restart=on-failure
+RestartSec=1s
+RuntimeDirectory=orangepi-adbd
+ExecStartPre=/usr/lib/orangepi/a733-adb prepare
+ExecStart=/usr/lib/orangepi/a733-adb run
+ExecStopPost=/usr/lib/orangepi/a733-adb cleanup

@@ -238,7 +238,9 @@ compile_uboot()
 			'make $CTHREADS $BOOTCONFIG \
 			CROSS_COMPILE="$CCACHE $UBOOT_COMPILER"' 2>> "${DEST}"/${LOG_SUBPATH}/compilation.log \
 			${PROGRESS_LOG_TO_FILE:+' | tee -a $DEST/${LOG_SUBPATH}/compilation.log'} \
-			${OUTPUT_VERYSILENT:+' >/dev/null 2>/dev/null'}
+			${OUTPUT_VERYSILENT:+' >/dev/null 2>/dev/null'} ';EVALPIPE=(${PIPESTATUS[@]})'
+
+		[[ ${EVALPIPE[0]} -ne 0 ]] && exit_with_error "U-Boot configuration failed" "$BOOTCONFIG"
 
 	        if [[ "${version}" != 2014.07 ]]; then
 
@@ -286,7 +288,8 @@ compile_uboot()
 
 		[[ ${EVALPIPE[0]} -ne 0 ]] && exit_with_error "U-boot compilation failed"
 
-		[[ $(type -t uboot_custom_postprocess) == function ]] && uboot_custom_postprocess
+		[[ $(type -t uboot_custom_postprocess) == function ]] &&
+			PATH="${toolchain:+${toolchain}:}${toolchain2:+${toolchain2}:}${PATH}" uboot_custom_postprocess
 
 		# copy files to build directory
 		for f in $target_files; do
@@ -617,7 +620,7 @@ CUSTOM_KERNEL_CONFIG
 	#	make -C modules/gpu LICHEE_MOD_DIR=${SRC}/.tmp/gpu_modules_${LINUXFAMILY} LICHEE_KDIR=${kerneldir} CROSS_COMPILE=$toolchain/$KERNEL_COMPILER ARCH=$ARCHITECTURE
 	#fi
 
-	if [[ $LINUXFAMILY =~ sun60iw2 ]]; then
+	if [[ $LINUXFAMILY =~ sun60iw2 && $BRANCH != next ]]; then
 		make -C bsp/modules/gpu LICHEE_TOOLCHAIN_PATH=$toolchain LICHEE_CROSS_COMPILER=$KERNEL_COMPILER LICHEE_PLATFORM=linux LICHEE_MOD_DIR=${SRC}/.tmp/gpu_modules_${LINUXFAMILY} LICHEE_KERN_DIR=${kerneldir} CROSS_COMPILE=$toolchain/$KERNEL_COMPILER ARCH=$ARCHITECTURE
 		make -C bsp/modules/gpu modules_install LICHEE_TOOLCHAIN_PATH=$toolchain LICHEE_CROSS_COMPILER=$KERNEL_COMPILER LICHEE_PLATFORM=linux LICHEE_MOD_DIR=${SRC}/.tmp/gpu_modules_${LINUXFAMILY} LICHEE_KERN_DIR=${kerneldir} CROSS_COMPILE=$toolchain/$KERNEL_COMPILER ARCH=$ARCHITECTURE
 	fi

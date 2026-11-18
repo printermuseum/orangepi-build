@@ -1,0 +1,8 @@
+#!/bin/sh
+# Use the A733 GPU's platform identity, independent of DRM probe order.
+if [ -c /dev/dri/by-path/platform-1800000.gpu-render ]; then
+    export DRI_PRIME=platform-1800000_gpu
+    export LIBVA_DRIVER_NAME=v4l2_request
+fi
+
+exec /usr/bin/kodi "$@"

@@ -25,7 +25,6 @@ is_resolute_gnome_desktop()
 extension_prepare_config__resolute_desktop()
 {
 	if is_resolute_gnome_desktop; then
-		DESKTOP_APT_FLAGS_SELECTED=${DESKTOP_APT_FLAGS_SELECTED-recommends}
 		DESKTOP_AUTOLOGIN=no
 		PACKAGE_LIST_DESKTOP_FAMILY=
 		PLYMOUTH=no
@@ -86,10 +85,6 @@ create_desktop_package ()
 	Pre-Depends: ${PACKAGE_LIST_PREDEPENDS//[:space:]+/,}
 	Description: Orange Pi desktop for ${DISTRIBUTION} ${RELEASE}
 	EOF
-
-	if is_resolute_gnome_desktop; then
-		echo 'Depends: ubuntu-desktop-minimal' >> "${destination}/DEBIAN/control"
-	fi
 
 	# Recreating the DEBIAN/postinst file
 	echo "#!/bin/sh -e" > "${destination}/DEBIAN/postinst"
@@ -371,41 +366,52 @@ desktop_postinstall ()
 	done
 }
 
-install_ubuntu_desktop_snap_seed() (
-	set -e -o pipefail
+configure_resolute_desktop_apt()
+{
 	local root=$1
-	local seed="$EXTER/cache/rootfs/ubuntu-26.04-desktop-arm64-snap-seed"
-	local seed_path=/var/lib/snapd/seed
-	local work staging target
+	# Mozilla's Firefox deb has no epoch. Ubuntu's 1:1snap* transitional
+	# package would otherwise win, including on subsequent upgrades.
+	install -Dm644 "$EXTER/config/desktop/resolute/mozilla.asc" \
+		"$root/etc/apt/keyrings/mozilla.asc" || return 1
+	cat > "$root/etc/apt/sources.list.d/mozilla.sources" <<-EOF || return 1
+	Types: deb
+	URIs: https://packages.mozilla.org/apt
+	Suites: mozilla
+	Components: main
+	Architectures: $ARCH
+	Signed-By: /etc/apt/keyrings/mozilla.asc
+	EOF
+	cat > "$root/etc/apt/preferences.d/90-orangepi-firefox" <<-'EOF'
+	Package: firefox firefox-l10n-*
+	Pin: origin packages.mozilla.org
+	Pin-Priority: 1001
 
-	if [[ ! -d $seed ]]; then
-		work=$(mktemp -d "$root/tmp/.ubuntu-snap-seed.XXXXXXXX")
-		trap 'rm -rf -- "$work" ${staging:+"$staging"}' EXIT
-		target="/tmp/${work##*/}"
+	Package: firefox chromium-browser thunderbird
+	Pin: release o=Ubuntu
+	Pin-Priority: -1
+	EOF
+}
 
-		# The empty model path selects snapd's built-in classic model.
-		# Use the target's snap CLI, which is also available in Docker builds.
-		chroot "$root" snap prepare-image --classic --arch=arm64 \
-			--snap=snapd=stable --snap=core24=stable --snap=bare=stable \
-			--snap=firefox=stable/ubuntu-26.04 \
-			--snap=snap-store=2/stable/ubuntu-26.04 \
-			--snap=gnome-46-2404=stable/ubuntu-26.04 \
-			--snap=mesa-2404=stable/ubuntu-26.04 \
-			--snap=gtk-common-themes=stable/ubuntu-26.04 \
-			--snap=snapd-desktop-integration=stable/ubuntu-26.04 \
-			--snap=desktop-security-center=1/stable/ubuntu-26.04 \
-			--snap=prompting-client=1/stable/ubuntu-26.04 \
-			'' "$target"
-		chroot "$root" snap debug validate-seed "$target$seed_path/seed.yaml"
+configure_resolute_desktop_defaults()
+{
+	local browser=$1
+	local schemas="$SDCARD/usr/share/glib-2.0/schemas"
 
-		staging=$(mktemp -d "$EXTER/cache/rootfs/.ubuntu-snap-seed.XXXXXXXX")
-		mv "$work$seed_path" "$staging/seed"
-		mv -nT "$staging/seed" "$seed"
+	chroot "$SDCARD" env XDG_CONFIG_HOME=/etc/xdg xdg-mime default "$browser.desktop" \
+		text/html application/xhtml+xml x-scheme-handler/http x-scheme-handler/https || return 1
+
+	if is_resolute_gnome_desktop; then
+		# Ubuntu's session pins Snap launchers and enables two snapd extensions.
+		cat > "$schemas/90-orangepi-browser.gschema.override" <<-EOF || return 1
+		[org.gnome.shell:ubuntu]
+		favorite-apps=['$browser.desktop', 'org.gnome.Evolution.desktop', 'org.gnome.Nautilus.desktop', 'org.gnome.Rhythmbox3.desktop', 'libreoffice-writer.desktop', 'org.gnome.Software.desktop', 'org.gnome.Yelp.desktop']
+		disabled-extensions=['snapd-prompting@canonical.com', 'snapd-search-provider@canonical.com']
+		EOF
+		chroot "$SDCARD" glib-compile-schemas --strict /usr/share/glib-2.0/schemas
+	elif [[ $DESKTOP_ENVIRONMENT == xfce ]]; then
+		local helpers="$SDCARD/etc/xdg/xfce4/helpers.rc"
+		mkdir -p "${helpers%/*}" || return 1
+		[[ ! -f $helpers ]] || sed -i '/^WebBrowser=/d' "$helpers" || return 1
+		echo "WebBrowser=$browser" >> "$helpers"
 	fi
-
-	grep -Eq '^[[:space:]]*(-[[:space:]]+)?name: firefox$' "$seed/seed.yaml"
-	grep -Eq '^[[:space:]]*(-[[:space:]]+)?name: snap-store$' "$seed/seed.yaml"
-	install -d "$root$seed_path"
-	cp -a --no-preserve=ownership "$seed/." "$root$seed_path/"
-	chroot "$root" snap debug validate-seed "$seed_path/seed.yaml"
-)
+}

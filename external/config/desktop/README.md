@@ -100,14 +100,18 @@ Then test the resulting image !
 ### Ubuntu 26.04 GNOME
 
 Use `RELEASE=resolute BUILD_DESKTOP=yes DESKTOP_ENVIRONMENT=gnome` and
-select `config_base`. The normal build installs
-`ubuntu-desktop-minimal` and enables GDM. GNOME Initial Setup guides the
-user through creating their account at first boot.
-The desktop package list installs `snapd` in the target rootfs. ARM64 images
-include Firefox, App Center and their desktop runtime snaps. The build uses
-the target's `snap` to download the snaps and their Snap Store assertions.
-It caches the generated seed in
-`external/cache/rootfs/ubuntu-26.04-desktop-arm64-snap-seed`.
+select `config_base`. The list in `environments/gnome/config_base/packages`
+includes all 51 direct dependencies of `ubuntu-desktop-minimal` 1.570.4
+for ARM64. Desktop builds use `--no-install-recommends` by default, so add
+any required optional components to the package lists explicitly.
+GNOME Initial Setup guides the user through creating their account at first boot.
+
+Resolute GNOME and XFCE share `environments/_all_environments/packages`.
+Both use GNOME Software with its deb plugin and Firefox from Mozilla's
+signed APT repository. The first build needs access to `packages.mozilla.org`.
+The rootfs contains no snapd or Snap seed. During image assembly A733
+replaces Firefox with Chromium and its VA-API configuration on `next`,
+or with Google Chrome on `current`.
 On Orange Pi 5 the image uses the standard `boot.scr` and
 `orangepiEnv.txt`. Camera and LCD overlays can be selected with `overlays=`.
 

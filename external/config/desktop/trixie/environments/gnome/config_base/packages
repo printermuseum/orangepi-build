@@ -88,6 +88,7 @@ ptyxis
 python3-venv
 python3-pip
 rpcbind
+rtkit
 system-config-printer-common
 system-config-printer-udev
 totem

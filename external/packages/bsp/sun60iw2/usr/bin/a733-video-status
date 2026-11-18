@@ -1,0 +1,94 @@
+#!/usr/bin/env python3
+"""Read A733 DRM planes and Cedrus interrupts. No register or session changes."""
+import argparse
+from collections import Counter
+from pathlib import Path
+import re
+import time
+
+STATE = Path('/sys/kernel/debug/dri/display-engine/state')
+TFBC = 0x9254464243001004
+
+
+def irq():
+    for row in Path('/proc/interrupts').read_text().splitlines():
+        if '1c0e000.video-codec' in row:
+            count = 0
+            for col in row.split()[1:]:
+                if not col.isdigit():
+                    break
+                count += int(col)
+            return count
+    return None
+
+
+def planes(state):
+    for block in re.split(r'(?=^(?:plane|crtc|connector)\[)', state, flags=re.M):
+        if not block.startswith("plane["):
+            continue
+        fields = dict(re.findall(r'^\s*([\w-]+)=([^\s]+)', block, re.M))
+        if fields.get('crtc', '(null)') == '(null)' or not int(fields.get('fb', 0)):
+            continue
+        fmt = fields.get('format', '?')
+        modifier = int(fields.get('modifier', '0'), 0)
+        path = None
+        if modifier == TFBC:
+            path = 'TFBC'
+        elif fmt in ('YU08', 'YU10') and modifier >> 52 == 0x080:
+            # DRM_FORMAT_MOD_VENDOR_ARM, AFBC subtype 0
+            path = 'AFBC'
+        elif fmt == 'NV12' and not modifier:
+            path = 'NV12'
+        desc = f"{block.split(':', 1)[0]} {fmt} {fields.get('crtc-pos', '?')}"
+        if modifier:
+            desc += f" {path or hex(modifier)}"
+        if fmt in ('NV12', 'YU08', 'YU10'):
+            imports = re.findall(r'^\s*imported=(\w+)', block, re.M)
+            desc += f" fb={fields['fb']} imported={','.join(imports) or '?'}"
+        yield path, desc
+
+
+def summary(counts, samples):
+    return '  '.join(f"{key} {counts[key]}/{samples}" for key in ('NV12', 'AFBC', 'TFBC'))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('seconds', nargs='?', type=int, default=0,
+                        help='duration, default until Ctrl-C')
+    args = parser.parse_args()
+    if args.seconds < 0:
+        parser.error('seconds must be non-negative')
+    STATE.read_text()
+    start = time.monotonic()
+    total = 0
+    counts = Counter()
+    while not args.seconds or time.monotonic() - start < args.seconds:
+        begin = time.monotonic()
+        before = irq()
+        batch = Counter()
+        for i in range(10):
+            state = STATE.read_text()
+            active = list(planes(state))
+            batch.update({path for path, _ in active if path})
+            time.sleep(max(0, begin + (i + 1) / 10 - time.monotonic()))
+        after = irq()
+        delta = time.monotonic() - begin
+        rate = '?' if None in (before, after) else f'{(after-before)/delta:.1f}'
+        total += 10
+        counts.update(batch)
+        mode = re.search(r'mode: "(\d+x\d+)": (\d+)', state)
+        display = '@'.join(mode.groups()) if mode else 'no mode'
+        print(f"{time.strftime('%T')} {display}  VE IRQ/s {rate}  "
+              f"{summary(batch, 10)}  "
+              f"last: {' | '.join(desc for _, desc in active) or 'off'}", flush=True)
+    print(f"Samples {total}  {summary(counts, total)}")
+
+
+if __name__ == '__main__':
+    try:
+        main()
+    except KeyboardInterrupt:
+        pass
+    except OSError as error:
+        raise SystemExit(f'{error}. Check sudo, debugfs and the sun4i DRM driver.')

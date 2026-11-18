@@ -91,6 +91,11 @@ prepare_board() {
 
 	chmod +x /etc/update-motd.d/*
 
+	# The A733 next kernel and its Bluetooth service own the hardware setup.
+	if [[ $BOARDFAMILY == sun60iw2 && $BRANCH == next ]]; then
+		return 0
+	fi
+
 	# IRQ distribution based on $BOARDFAMILY and/or $BOARD_NAME
 	case ${BOARD} in
 

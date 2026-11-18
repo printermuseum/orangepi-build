@@ -1,0 +1,7 @@
+kernel_image=Image
+verbosity=4
+console=both
+serialdev=ttyS0
+earlycon=off
+bootlogo=false
+extraargs=cma=256M

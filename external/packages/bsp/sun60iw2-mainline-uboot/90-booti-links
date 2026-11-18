@@ -1,0 +1,13 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0
+set -eu
+bootdir=${2%/*}
+for kernel in "vmlinux-$1" "vmlinuz-$1"; do
+	if [ -s "$bootdir/$kernel" ]; then
+		ln -sfn "$kernel" "$bootdir/Image"
+		ln -sfn "${2##*/}" "$bootdir/initrd.img"
+		exit 0
+	fi
+done
+echo "Missing AArch64 kernel for initramfs $2" >&2
+exit 1

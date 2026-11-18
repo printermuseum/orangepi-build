@@ -1,0 +1,15 @@
+#!/bin/sh
+set -eu
+card=ES8390
+[ -d "/proc/asound/$card" ] || exit 0
+# Leave the gains restored by alsactl in place on an existing installation.
+if grep -q "^state\.$card {" /var/lib/alsa/asound.state 2>/dev/null; then
+    exit 0
+fi
+
+for channel in L R; do
+    amixer -q -c "$card" cset "name=ADC${channel} PGA Volume" 100%
+    # ES8389 digital gain is -95.5 dB plus 0.5 dB per step.
+    amixer -q -c "$card" cset "name=ADC${channel} Capture Volume" 200
+    amixer -q -c "$card" cset "name=ADC${channel} PGA Volume" 200
+done

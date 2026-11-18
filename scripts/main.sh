@@ -292,7 +292,7 @@ fi
 if [[ -z $BRANCH ]]; then
 
 	options=()
-	[[ $KERNEL_TARGET == *current* ]] && options+=("current" "Recommended. Come with best support")
+	[[ $KERNEL_TARGET == *current* ]] && options+=("current" "Current stable kernel")
 	[[ $KERNEL_TARGET == *legacy* ]] && options+=("legacy" "Old stable / Legacy")
 	[[ $KERNEL_TARGET == *next* ]] && options+=("next" "Use the latest kernel")
 
@@ -302,6 +302,7 @@ if [[ -z $BRANCH ]]; then
 		BRANCH="${options[0]}"
 	else
 		BRANCH=$(whiptail --title "${titlestr}" --backtitle "${backtitle}" \
+				  --default-item "${KERNEL_DEFAULT:-${options[0]}}" \
 				  --menu "${menustr}" "${TTY_Y}" "${TTY_X}" $((TTY_Y - 8))  \
 				  --cancel-button Exit --ok-button Select "${options[@]}" \
 				  3>&1 1>&2 2>&3)
@@ -559,6 +560,12 @@ if [[ ${IGNORE_UPDATES} != yes ]]; then
 		fi
 	fi
 
+	if [[ ${BOARDFAMILY} == "sun60iw2" && $BRANCH == next ]]; then
+
+		[[ ${BUILD_OPT} == image ]] && fetch_from_repo "https://github.com/orangepi-xunlong/rk-rootfs-build.git" "${EXTER}/cache/sources/sun60iw2_packages_next" "branch:sun60iw2_packages_next"
+
+	fi
+
 	if [[ ${BOARDFAMILY} == "sophon-bm1688" && $RELEASE =~ jammy ]]; then
 		if [[ ${GITEE_SERVER} == yes ]]; then
 		[[ ${BUILD_OPT} == image ]] && fetch_from_repo "https://gitee.com/orangepi-xunlong/bm1688_packages.git" "${EXTER}/cache/sources/bm1688_packages" "branch:bm1688_packages"
@@ -598,7 +605,7 @@ done
 if [[ $BUILD_OPT == u-boot || $BUILD_OPT == image ]]; then
 
 	if [[ $BOARDFAMILY != "cix" ]]; then
-		if [[ ! -f "${DEB_STORAGE}"/u-boot/${CHOSEN_UBOOT}_${REVISION}_${ARCH}.deb ]]; then
+		if [[ ! -f ${DEB_STORAGE}/u-boot/${CHOSEN_UBOOT}_${REVISION}_${ARCH}.deb ]]; then
 
 			if [[ $BOARDFAMILY != "hi3403" ]]; then
 				[[ -n "${ATFSOURCE}" && "${REPOSITORY_INSTALL}" != *u-boot* ]] && compile_atf
@@ -630,7 +637,7 @@ fi
 # Compile kernel if packed .deb does not exist or use the one from Orange Pi
 if [[ $BUILD_OPT == kernel || $BUILD_OPT == image ]]; then
 
-	if [[ ! -f ${DEB_STORAGE}/${CHOSEN_KERNEL}_${REVISION}_${ARCH}.deb ]]; then 
+	if [[ ! -f ${DEB_STORAGE}/${CHOSEN_KERNEL}_${REVISION}_${ARCH}.deb ]]; then
 
 		KDEB_CHANGELOG_DIST=$RELEASE
 		[[ "${REPOSITORY_INSTALL}" != *kernel* ]] && compile_kernel

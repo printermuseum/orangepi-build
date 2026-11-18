@@ -271,13 +271,13 @@ dpkg_install_debs_chroot()
 	[[ ${#package_paths[@]} -gt 0 ]] || return 0
 
 	display_alert "Installing" "${description}, ${#package_paths[@]} packages"
-	# APT resolves local packages and repository dependencies in one transaction.
+	# Optional arguments after the description pin matching packages from APT.
 	# Reinstall same-version rebuilds and allow explicit updates to held packages.
 	chroot "${SDCARD}" /usr/bin/env DEBIAN_FRONTEND=noninteractive \
 		apt-get -y --no-install-recommends --no-remove --reinstall \
 		--allow-downgrades --allow-change-held-packages \
 		-o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold \
-		install "${package_paths[@]}" >> "${DEST}/${LOG_SUBPATH}/install.log" 2>&1 ||
+		install "${package_paths[@]}" "${@:3}" >> "${DEST}/${LOG_SUBPATH}/install.log" 2>&1 ||
 		exit_with_error "Installation of ${description} failed" "Check install.log"
 	chroot "${SDCARD}" apt-mark hold "${package_names[@]}" \
 		>> "${DEST}/${LOG_SUBPATH}/install.log" 2>&1 ||

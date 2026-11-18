@@ -87,6 +87,14 @@ mountopts[f2fs]='defaults,noatime,x-gvfs-hide	0	2'
 # Create boot and root file system "$1" = boot, "$2" = root (Example: create_orangepi "/dev/nand1" "/dev/sda3")
 create_orangepi()
 {
+	local boot_on_root=no
+	local -a rsync_filters=()
+	if [[ $1 == spi || $1 == ufs ]]; then
+		boot_on_root=yes
+		rsync_filters+=(--include='/boot/***')
+	fi
+	rsync_filters+=(--exclude-from="$EX_LIST")
+
 	# create mount points, mount and clean
 	TempDir=$(mktemp -d /mnt/${0##*/}.XXXXXX || exit 2)
 	sync &&	mkdir -p "${TempDir}"/bootfs "${TempDir}"/rootfs
@@ -97,8 +105,8 @@ create_orangepi()
 		[[ -n $2 ]] && ( mount -o compress-force=zlib "$2" "${TempDir}"/rootfs 2> /dev/null || mount "$2" "${TempDir}"/rootfs )
 		[[ -n $1 && $1 != "spi" && $1 != "ufs" ]] && mount "$1" "${TempDir}"/bootfs
 	fi
-	if [[ $1 == ufs ]] && ! mountpoint -q "${TempDir}/rootfs"; then
-		echo "UFS: could not mount $2; installation stopped." >&2
+	if [[ $boot_on_root == yes ]] && ! mountpoint -q "${TempDir}/rootfs"; then
+		echo "Could not mount $2; installation stopped." >&2
 		return 1
 	fi
 	rm -rf "${TempDir}"/bootfs/* "${TempDir}"/rootfs/*
@@ -106,8 +114,8 @@ create_orangepi()
 	# sata root part
 	# UUID=xxx...
 	satauuid=$(blkid -o export "$2" | grep -w UUID)
-	if [[ $1 == ufs && -z $satauuid ]]; then
-		echo "UFS: could not read filesystem UUID from $2." >&2
+	if [[ $boot_on_root == yes && -z $satauuid ]]; then
+		echo "Could not read filesystem UUID from $2." >&2
 		umount "${TempDir}/rootfs"
 		return 1
 	fi
@@ -158,7 +166,7 @@ create_orangepi()
 
 	# count files is needed for progress bar
 	dialog --title " $title " --backtitle "$backtitle" --infobox "\n  Counting files ... few seconds." 5 60
-	TODO=$(rsync -ahvrltDn --delete --stats --exclude-from=$EX_LIST / "${TempDir}"/rootfs | grep "Number of files:"|awk '{print $4}' | tr -d '.,')
+	TODO=$(rsync -ahvrltDn --delete --stats "${rsync_filters[@]}" / "${TempDir}"/rootfs | grep "Number of files:"|awk '{print $4}' | tr -d '.,')
 	echo -e "\nCopying ${TODO} files to $2. \c" >> $logfile
 
 	# creating rootfs
@@ -173,7 +181,7 @@ create_orangepi()
 
 	 # Launch rsync in background
 	{ \
-	rsync -avrltD --delete --exclude-from=$EX_LIST / "${TempDir}"/rootfs | \
+	rsync -avrltD --delete "${rsync_filters[@]}" / "${TempDir}"/rootfs | \
 	nl | awk '{ printf "%.0f\n", 100*$1/"'"$TODO"'" }' \
 	> "${nsi_conn_progress}" ;
 	 # save exit code from rsync
@@ -216,15 +224,15 @@ create_orangepi()
 	 This will take approximately $(( $((USAGE/300)) * 1 )) minutes to finish. Please wait!\n\n" 11 80
 
 	local -a copy_status=("${PIPESTATUS[@]}")
-	if [[ $1 == ufs ]] && (( copy_status[0] != 0 || copy_status[1] != 0 )); then
+	if [[ $boot_on_root == yes ]] && (( copy_status[0] != 0 || copy_status[1] != 0 )); then
 		umount "${TempDir}/rootfs"
 		return 1
 	fi
 	# run rsync again to silently catch outstanding changes between / and "${TempDir}"/rootfs/
 	dialog --title "$title" --backtitle "$backtitle" --infobox "\n               Cleaning up ... Almost done." 5 60
-	rsync -avrltD --delete --exclude-from=$EX_LIST / "${TempDir}"/rootfs >/dev/null 2>&1
+	rsync -avrltD --delete "${rsync_filters[@]}" / "${TempDir}"/rootfs >/dev/null 2>&1
 	local copy_result=$?
-	if [[ $1 == ufs && $copy_result != 0 ]]; then
+	if [[ $boot_on_root == yes && $copy_result != 0 ]]; then
 		umount "${TempDir}/rootfs"
 		return 1
 	fi
@@ -382,14 +390,10 @@ create_orangepi()
 		fi
 	fi
 
-	# Boot from SPI, root = SATA / USB
-	#
-	if [[ $1 == *spi* || $1 == "ufs" ]]; then
+	# SPI and UFS installations keep /boot on the system partition.
+	if [[ $boot_on_root == yes ]]; then
 		sed -e 's,rootdev=.*,rootdev='"$satauuid"',g' -i "${TempDir}"/rootfs/boot/orangepiEnv.txt
 		echo "$satauuid	/		$FilesystemChoosen	${mountopts[$FilesystemChoosen]}" >> "${TempDir}"/rootfs/etc/fstab
-	fi
-
-	if [[ $1 == ufs ]]; then
 		grep -q '^rootdev=' "${TempDir}/rootfs/boot/orangepiEnv.txt" || echo "rootdev=$satauuid" >> "${TempDir}/rootfs/boot/orangepiEnv.txt"
 		sed -i "s/^rootfstype=.*/rootfstype=$FilesystemChoosen/" "${TempDir}/rootfs/boot/orangepiEnv.txt"
 		grep -q '^rootfstype=' "${TempDir}/rootfs/boot/orangepiEnv.txt" || echo "rootfstype=$FilesystemChoosen" >> "${TempDir}/rootfs/boot/orangepiEnv.txt"
@@ -413,8 +417,8 @@ create_orangepi()
 	sync
 
 	umount "${TempDir}"/rootfs || return 1
-	[[ $1 == ufs ]] && return 0
-	[[ $1 != "spi" ]] && umount "${TempDir}"/bootfs
+	[[ $boot_on_root == yes ]] && return 0
+	umount "${TempDir}"/bootfs
 } # create_orangepi
 
 # Accept device as parameter: for example /dev/sda unmounts all their mounts
@@ -731,7 +735,7 @@ write_uboot_to_spi_flash()
 	local MESSAGE="This script will update the bootloader on SPI Flash $MTD_BLK. Continue?\nIt will take up to a few minutes."
 	dialog --title "$title" --backtitle "$backtitle" --cr-wrap --colors --yesno " \Z1$(toilet -W -f ascii9 ' WARNING')\Zn\n$MESSAGE" 16 67
 	if [[ $? -eq 0 ]]; then
-		write_uboot_platform_mtd "$DIR" $MTD_BLK
+		write_uboot_platform_mtd "$DIR" "$MTD_BLK" || return 1
 		update_bootscript
 		echo 'Done'
 	fi
@@ -838,19 +842,17 @@ main()
 				# Espressobin has flash boot by default
 				title='SPI flash boot | USB/SATA/NVMe root install'
 				command='Power off'
-				# we need to copy boot
-				sed -i '/boot/d' $EX_LIST
 				check_partitions
 				show_warning "This script will erase your device $DISK_ROOT_PART. Continue?"
-				format_disk "$DISK_ROOT_PART"
-				create_orangepi 'spi' "$DISK_ROOT_PART"
+				format_disk "$DISK_ROOT_PART" || return 1
+				create_orangepi 'spi' "$DISK_ROOT_PART" || return 1
 
 				if [[ $(type -t write_uboot_platform_mtd) == function ]]; then
 					dialog --title "$title" --backtitle "$backtitle" --yesno \
 						"Do you want to write the bootloader to SPI flash?\n\nIt is required if you have not done it before or if you have some non-OrangePi bootloader in SPI." 8 60
 
 					if [[ $? -eq 0 ]]; then
-						write_uboot_to_spi_flash $spicheck "$DIR"
+						write_uboot_to_spi_flash "$spicheck" "$DIR" || return 1
 					fi
 				fi
 				;;
@@ -886,8 +888,6 @@ main()
 					check_ufs_device || return 1
 				fi
 				format_ufs "$UFS_DEVICE" || return 1
-				# Include /boot in the UFS system partition.
-				sed -i '/boot/d' "$EX_LIST"
 				create_orangepi 'ufs' "$DISK_ROOT_PART" || return 1
 				write_uboot_platform_ufs "$DIR" "$UFS_DEVICE" || return 1
 				;;

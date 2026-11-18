@@ -1,0 +1,2 @@
+# Tag the camera DMA heaps before systemd's seat rules grant the active user access.
+ACTION!="remove", SUBSYSTEM=="dma_heap", KERNEL=="system|reserved|default_cma_region", TAG+="uaccess"

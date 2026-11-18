@@ -147,12 +147,22 @@ create_rootfs_cache()
 {
 
 	local cache_version=$ROOTFSCACHE_VERSION
+	local desktop_packages=$PACKAGE_LIST_DESKTOP
+	if [[ $BUILD_DESKTOP == yes && $RELEASE == resolute ]]; then
+		printf -v cache_version '%s\nresolute-desktop=mozilla-deb-gnome-software\napt-flags=%s' \
+			"$cache_version" "${DESKTOP_APT_FLAGS_SELECTED:-none}"
+		desktop_packages+=" snapd-"
+	fi
 	if is_resolute_gnome_desktop; then
-		printf -v cache_version '%s\nubuntu-seed=26.04-store\napt-flags=%s\nlocales=%s,zh_CN.UTF-8' \
-			"$cache_version" "${DESKTOP_APT_FLAGS_SELECTED---no-install-recommends}" "$DEST_LANG"
+		printf -v cache_version '%s\nlocales=%s,zh_CN.UTF-8' "$cache_version" "$DEST_LANG"
 		if [[ $install_docker == yes ]]; then
 			cache_version+=$'\ndocker=yes'
 		fi
+	fi
+	if [[ $DISTRIBUTION == Ubuntu && $BUILD_DESKTOP == yes ]]; then
+		# Skip the extra crash-dump initramfs.
+		desktop_packages+=" kdump-tools-"
+		cache_version+=$'\nexclude=kdump-tools'
 	fi
 	local packages_hash=$(get_package_list_hash "$cache_version")
 	local cache_type="cli"
@@ -304,6 +314,14 @@ create_rootfs_cache()
 
 		# stage: create apt-get sources list
 		create_sources_list "$RELEASE" "$SDCARD/"
+		if [[ $BUILD_DESKTOP == yes && $RELEASE == resolute ]]; then
+			configure_resolute_desktop_apt "$SDCARD" ||
+				exit_with_error "Cannot configure the Mozilla APT repository"
+			# apt-cacher-ng may disallow HTTPS tunnels to external archives.
+			if [[ $NO_APT_CACHER != yes ]]; then
+				apt_extra+=" -o Acquire::https::Proxy::packages.mozilla.org=DIRECT"
+			fi
+		fi
 
 		# add armhf arhitecture to arm64, unless configured not to do so.
 		if [[ "a${ARMHF_ARCH}" != "askip" ]]; then
@@ -356,20 +374,18 @@ create_rootfs_cache()
 			display_alert "Adding apt sources for Desktop packages"
 			add_desktop_package_sources
 
-			local apt_desktop_install_flags=""
-			if [[ ! -z ${DESKTOP_APT_FLAGS_SELECTED+x} ]]; then
-				for flag in ${DESKTOP_APT_FLAGS_SELECTED}; do
-					apt_desktop_install_flags+=" --install-${flag}"
-				done
-			else
-				# Myy : Using the previous default option, if the variable isn't defined
-				# And ONLY if it's not defined !
-				apt_desktop_install_flags+=" --no-install-recommends"
+			local flag apt_desktop_install_flags=""
+			# Other releases allow an explicitly empty setting to use APT defaults.
+			if [[ $RELEASE == resolute || -z ${DESKTOP_APT_FLAGS_SELECTED+x} ]]; then
+				apt_desktop_install_flags="--no-install-recommends"
 			fi
+			for flag in ${DESKTOP_APT_FLAGS_SELECTED:-}; do
+				apt_desktop_install_flags+=" --install-${flag}"
+			done
 
 			display_alert "Installing the desktop packages for" "Orange Pi" "info"
 			eval 'LC_ALL=C LANG=C chroot $SDCARD /bin/bash -e -c "DEBIAN_FRONTEND=noninteractive apt-get -y -q \
-				$apt_extra $apt_extra_progress install ${apt_desktop_install_flags} $PACKAGE_LIST_DESKTOP"' \
+				$apt_extra $apt_extra_progress install ${apt_desktop_install_flags} $desktop_packages"' \
 				${PROGRESS_LOG_TO_FILE:+' | tee -a $DEST/${LOG_SUBPATH}/debootstrap.log'} \
 				${OUTPUT_DIALOG:+' | dialog --backtitle "$backtitle" --progressbox "Installing Orange Pi desktop packages..." $TTY_Y $TTY_X'} \
 				${OUTPUT_VERYSILENT:+' >/dev/null 2>/dev/null'} ';EVALPIPE=(${PIPESTATUS[@]})'
@@ -377,9 +393,11 @@ create_rootfs_cache()
 			[[ ${EVALPIPE[0]} -ne 0 ]] && exit_with_error "Installation of Orange Pi desktop packages for ${BRANCH} ${BOARD} ${RELEASE} ${DESKTOP_APPGROUPS_SELECTED} ${DESKTOP_ENVIRONMENT} ${BUILD_MINIMAL} failed"
 		fi
 
-		if [[ $ARCH == arm64 ]] && is_resolute_gnome_desktop; then
-			install_ubuntu_desktop_snap_seed "$SDCARD"
-			[[ $? -eq 0 ]] || exit_with_error "Failed to install Ubuntu desktop Snap seed"
+		if [[ $BUILD_DESKTOP == yes && $RELEASE == resolute ]]; then
+			[[ -x $SDCARD/usr/lib/firefox/firefox && -x $SDCARD/usr/bin/gnome-software && ! -e $SDCARD/usr/bin/snap ]] ||
+				exit_with_error "Expected native Firefox, GNOME Software and no snapd in the Resolute desktop"
+			configure_resolute_desktop_defaults firefox ||
+				exit_with_error "Cannot configure Firefox and GNOME Software"
 		fi
 
 		install_docker
@@ -841,6 +859,17 @@ update_initramfs()
 
 } #############################################################################
 
+# Reset the reusable image's identity before its first boot.
+reset_image_machine_id()
+{
+	local rootfs=$1
+
+	install -m 0444 -T /dev/null "$rootfs/etc/machine-id" || return 1
+	if [[ -d "$rootfs/var/lib/dbus" ]]; then
+		ln -sfnT /etc/machine-id "$rootfs/var/lib/dbus/machine-id" || return 1
+	fi
+}
+
 # create_image
 #
 # finishes creation of image from cached rootfs
@@ -880,6 +909,7 @@ create_image()
 			  --exclude="/sys/*" \
 			  --info=progress0,stats1 $SDCARD/ $MOUNT/ >> "${DEST}"/${LOG_SUBPATH}/install.log 2>&1
 	else
+		reset_image_machine_id "$SDCARD" || exit_with_error "Cannot reset image machine-id" "$SDCARD"
 		display_alert "Creating rootfs archive" "rootfs.tgz" "info"
 		tar cp --xattrs --directory=$SDCARD/ --exclude='./boot/*' --exclude='./dev/*' --exclude='./proc/*' --exclude='./run/*' --exclude='./tmp/*' \
 			--exclude='./sys/*' . | pv -p -b -r -s $(du -sb $SDCARD/ | cut -f1) -N "rootfs.tgz" | gzip -c > $destimg/${version}-rootfs.tgz
@@ -933,6 +963,10 @@ PRE_UPDATE_INITRAMFS
 *allow config to hack into the image before the unmount*
 Called before unmounting both `/root` and `/boot`.
 PRE_UMOUNT_FINAL_IMAGE
+
+	if [[ $ROOTFS_TYPE != nfs ]]; then
+		reset_image_machine_id "$MOUNT" || exit_with_error "Cannot reset image machine-id" "$MOUNT"
+	fi
 
 	# unmount /boot/efi first, then /boot, rootfs third, image file last
 	sync

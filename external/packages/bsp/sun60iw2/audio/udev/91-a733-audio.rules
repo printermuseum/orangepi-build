@@ -1,0 +1,12 @@
+SUBSYSTEM!="sound", GOTO="a733_audio_end"
+
+# Follow 90-alsa-restore.rules and initialize the codec when its control device appears.
+ACTION=="add", KERNEL=="controlC[0-9]*", ATTRS{id}=="ES8390", RUN+="/usr/libexec/a733-mic-gain"
+
+KERNEL!="card[0-9]*", GOTO="a733_audio_end"
+
+ENV{ID_PATH}=="platform-sound-hdmi", ATTR{id}=="HDMI", ENV{.A733_AUDIO_NAME}="HDMI Audio"
+ENV{ID_PATH}=="platform-sound", ATTR{id}=="ES8390", ENV{.A733_AUDIO_NAME}="ES8390 Audio"
+
+ENV{.A733_AUDIO_NAME}=="?*", ENV{SOUND_FORM_FACTOR}="", ENV{ID_MODEL_FROM_DATABASE}="$env{.A733_AUDIO_NAME}", ENV{SOUND_DESCRIPTION}="$env{.A733_AUDIO_NAME}"
+LABEL="a733_audio_end"
